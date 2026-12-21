@@ -1,0 +1,20 @@
+# Copy to terraform.tfvars and adjust as needed before running terraform apply.
+project_name             = "cloudpulse"
+environment              = "demo"
+aws_region               = "eu-central-1"
+
+# Cost control toggles for student budgets:
+enable_nat_gateway       = true    # Set true for full Group B demo; ~$0.052/hr in Frankfurt
+db_multi_az              = false   # Set true only for HA demo (doubles RDS hourly rate)
+instance_type            = "t3.micro"
+asg_min_size             = 2
+asg_desired_capacity     = 2
+asg_max_size             = 4
+db_instance_class        = "db.t4g.micro"
+db_backup_retention_days = 7
+
+# Optional: custom ACM cert ARN (leave blank for auto-generated self-signed HTTPS cert)
+acm_certificate_arn      = ""
+
+# Optional: email for CloudWatch alarm SNS notifications
+alarm_email              = ""

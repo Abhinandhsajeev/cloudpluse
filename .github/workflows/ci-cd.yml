@@ -22,9 +22,9 @@ jobs:
     name: 1. Lint & Unit Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -43,9 +43,9 @@ jobs:
     name: 2. Terraform Format & Validate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "1.9.8"
 
@@ -59,17 +59,42 @@ jobs:
           terraform init -backend=false
           terraform validate
 
+  # Decides whether the deploy job can run, without failing the pipeline when
+  # AWS is not set up yet. Secrets cannot be read in a job-level `if`, so we
+  # expose the answer as a job output instead.
+  aws-config-check:
+    name: 3. Check AWS configuration
+    runs-on: ubuntu-latest
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - name: Check whether AWS_DEPLOY_ROLE_ARN is set
+        id: check
+        env:
+          ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          if [ -n "$ROLE_ARN" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "AWS_DEPLOY_ROLE_ARN is configured - deployment will run."
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Deploy skipped::AWS_DEPLOY_ROLE_ARN is not set. Add it in Settings -> Secrets and variables -> Actions to enable deployment."
+          fi
+
   build-push-and-deploy:
-    name: 3. Build Docker → ECR & Refresh ASG
-    needs: [lint-and-test, terraform-validate]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: 4. Build Docker -> ECR & Refresh ASG
+    needs: [lint-and-test, terraform-validate, aws-config-check]
+    if: |
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      needs.aws-config-check.outputs.configured == 'true'
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Configure AWS credentials (OIDC recommended, falls back to secrets)
-        uses: aws-actions/configure-aws-credentials@v4
+      - name: Configure AWS credentials (keyless OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           aws-region: ${{ env.AWS_REGION }}
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
@@ -90,7 +115,7 @@ jobs:
       - name: Package Lambda worker artifact
         run: bash lambda_worker/build_lambda.sh
 
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "1.9.8"
 
@@ -107,3 +132,25 @@ jobs:
             --auto-scaling-group-name "${{ env.ASG_NAME }}" \
             --preferences '{"MinHealthyPercentage": 50, "InstanceWarmup": 120}' \
             --region "${{ env.AWS_REGION }}" || echo "ASG not yet provisioned; skipping refresh."
+
+  # Runs instead of the deploy job when AWS is not configured, so the pipeline
+  # goes green with a clear explanation instead of a red failure.
+  deploy-skipped:
+    name: 4. Deploy skipped (AWS not configured)
+    needs: [lint-and-test, terraform-validate, aws-config-check]
+    if: |
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      needs.aws-config-check.outputs.configured != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Explain why deployment was skipped
+        run: |
+          echo "Deployment skipped: the AWS_DEPLOY_ROLE_ARN secret is not configured."
+          echo ""
+          echo "To enable deployment:"
+          echo "  1. Create the GitHub OIDC identity provider and IAM role in AWS."
+          echo "  2. Add the role ARN as a repository secret named AWS_DEPLOY_ROLE_ARN."
+          echo "  3. Push to main again."
+          echo ""
+          echo "Lint, tests and Terraform validation all passed."

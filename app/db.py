@@ -1,13 +1,11 @@
 """Database models & session management (RDS PostgreSQL in AWS, SQLite locally)."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Optional
-
-from sqlalchemy import DateTime, Float, Integer, String, Text, create_engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+from datetime import UTC, datetime
 
 from config import get_settings
+from sqlalchemy import DateTime, Float, Integer, String, Text, create_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 
 class Base(DeclarativeBase):
@@ -22,17 +20,17 @@ class Job(Base):
     job_type: Mapped[str] = mapped_column(String(50), default="document_analysis")
     payload: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="QUEUED", index=True)
-    s3_key: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
-    summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    sentiment: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
-    word_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    checksum: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    processing_ms: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    processed_by: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    s3_key: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sentiment: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    word_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    checksum: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    processing_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    processed_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
-    completed_at: Mapped[Optional[datetime]] = mapped_column(
+    completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
 

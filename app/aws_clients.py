@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 import json
-import os
+import logging
 from pathlib import Path
-from typing import Optional
 
 from config import get_settings
 
+logger = logging.getLogger(__name__)
 
-def enqueue_job(message: dict) -> Optional[str]:
+
+def enqueue_job(message: dict) -> str | None:
     settings = get_settings()
     if settings.local_mode or not settings.sqs_queue_url:
         return None
@@ -53,7 +54,7 @@ def save_report_local(s3_key: str, report: dict) -> str:
     return str(target)
 
 
-def get_report(s3_key: str) -> Optional[dict]:
+def get_report(s3_key: str) -> dict | None:
     settings = get_settings()
     if settings.local_mode or not settings.s3_bucket_name:
         target = Path(settings.local_reports_dir) / s3_key
@@ -92,6 +93,5 @@ def publish_metric(metric_name: str, value: float, unit: str = "Count") -> None:
                 }
             ],
         )
-    except Exception:
-        # Metrics emission should never break user-facing requests
-        pass
+    except Exception as exc:  # noqa: BLE001 - metrics must never break requests
+        logger.warning("Failed to publish metric %s: %s", metric_name, exc)

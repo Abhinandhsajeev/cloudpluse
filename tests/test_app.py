@@ -16,8 +16,8 @@ APP_DIR = str(Path(__file__).resolve().parent.parent / "app")
 if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
 
-from fastapi.testclient import TestClient  # noqa: E402
-from main import app  # noqa: E402
+from fastapi.testclient import TestClient
+from main import app
 
 
 def test_health_endpoint():

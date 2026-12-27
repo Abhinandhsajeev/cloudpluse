@@ -89,9 +89,9 @@ resource "aws_cloudwatch_dashboard" "main" {
         width  = 12
         height = 6
         properties = {
-          title   = "ALB Request Count & Target Response Time"
-          region  = var.aws_region
-          period  = 60
+          title  = "ALB Request Count & Target Response Time"
+          region = var.aws_region
+          period = 60
           metrics = [
             ["AWS/ApplicationELB", "RequestCount", "LoadBalancer", aws_lb.main.arn_suffix, { stat = "Sum" }],
             ["AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", aws_lb.main.arn_suffix, { stat = "Average", yAxis = "right" }]
@@ -105,10 +105,10 @@ resource "aws_cloudwatch_dashboard" "main" {
         width  = 12
         height = 6
         properties = {
-          title   = "SQS Queue Depth vs DLQ"
-          region  = var.aws_region
-          stat    = "Maximum"
-          period  = 60
+          title  = "SQS Queue Depth vs DLQ"
+          region = var.aws_region
+          stat   = "Maximum"
+          period = 60
           metrics = [
             ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", aws_sqs_queue.jobs.name],
             ["AWS/SQS", "ApproximateNumberOfMessagesNotVisible", "QueueName", aws_sqs_queue.jobs.name],
@@ -123,9 +123,9 @@ resource "aws_cloudwatch_dashboard" "main" {
         width  = 12
         height = 6
         properties = {
-          title   = "Lambda Invocations, Errors & Concurrent Executions"
-          region  = var.aws_region
-          period  = 60
+          title  = "Lambda Invocations, Errors & Concurrent Executions"
+          region = var.aws_region
+          period = 60
           metrics = [
             ["AWS/Lambda", "Invocations", "FunctionName", aws_lambda_function.worker.function_name, { stat = "Sum" }],
             ["AWS/Lambda", "Errors", "FunctionName", aws_lambda_function.worker.function_name, { stat = "Sum" }],
@@ -140,9 +140,9 @@ resource "aws_cloudwatch_dashboard" "main" {
         width  = 12
         height = 6
         properties = {
-          title   = "RDS PostgreSQL CPU & Connections"
-          region  = var.aws_region
-          period  = 60
+          title  = "RDS PostgreSQL CPU & Connections"
+          region = var.aws_region
+          period = 60
           metrics = [
             ["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", aws_db_instance.postgres.id, { stat = "Average" }],
             ["AWS/RDS", "DatabaseConnections", "DBInstanceIdentifier", aws_db_instance.postgres.id, { stat = "Maximum", yAxis = "right" }]
@@ -156,10 +156,10 @@ resource "aws_cloudwatch_dashboard" "main" {
         width  = 12
         height = 6
         properties = {
-          title   = "CloudPulse Custom Business Metrics"
-          region  = var.aws_region
-          period  = 60
-          stat    = "Sum"
+          title  = "CloudPulse Custom Business Metrics"
+          region = var.aws_region
+          period = 60
+          stat   = "Sum"
           metrics = [
             ["CloudPulse", "JobsSubmitted", "Environment", var.environment],
             ["CloudPulse", "JobsProcessed", "Environment", var.environment]

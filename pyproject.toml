@@ -1,0 +1,4 @@
+[tool.ruff.lint.per-file-ignores]
+# FastAPI's Depends() in parameter defaults is the documented dependency-injection
+# idiom, not a bug — B008 is a false positive for this file.
+"app/main.py" = ["B008"]

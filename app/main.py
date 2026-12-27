@@ -13,23 +13,27 @@ import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
+from aws_clients import (
+    enqueue_job,
+    get_queue_depth,
+    get_report,
+    publish_metric,
+    save_report_local,
+)
+from config import get_settings
+from db import Job, get_db, get_session_factory, init_db
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
+from processor import analyze_payload
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from aws_clients import enqueue_job, get_queue_depth, get_report, publish_metric, save_report_local
-from config import get_settings
-from db import Job, get_db, get_session_factory, init_db
-from processor import analyze_payload
-
 HOSTNAME = socket.gethostname()
-APP_START = datetime.now(timezone.utc)
+APP_START = datetime.now(UTC)
 INDEX_PATH = Path(__file__).parent / "templates" / "index.html"
 
 
@@ -106,9 +110,9 @@ def _process_job_locally(job_id: str, title: str, payload: str, work_ms: int) ->
         job.checksum = report["sha256_checksum"]
         job.processing_ms = report["processing_ms"]
         job.processed_by = f"local-worker@{HOSTNAME}"
-        job.completed_at = datetime.now(timezone.utc)
+        job.completed_at = datetime.now(UTC)
         db.commit()
-    except Exception:
+    except Exception:  # noqa: BLE001 - any processing error marks the job FAILED
         db.rollback()
         job = db.get(Job, job_id)
         if job:
@@ -131,7 +135,7 @@ def health(db: Session = Depends(get_db)):
     db_ok = True
     try:
         db.execute(select(1))
-    except Exception:
+    except Exception:  # noqa: BLE001 - any DB error means unhealthy
         db_ok = False
 
     if not db_ok:
@@ -143,7 +147,7 @@ def health(db: Session = Depends(get_db)):
         "environment": settings.environment,
         "mode": "local" if settings.local_mode else "aws",
         "instance_host": HOSTNAME,
-        "uptime_seconds": round((datetime.now(timezone.utc) - APP_START).total_seconds(), 1),
+        "uptime_seconds": round((datetime.now(UTC) - APP_START).total_seconds(), 1),
         "database": "ok",
     }
 
@@ -179,7 +183,7 @@ def metrics(db: Session = Depends(get_db)):
 
 @app.get("/api/jobs")
 def list_jobs(
-    status: Optional[str] = Query(default=None),
+    status: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
 ):

@@ -17,7 +17,7 @@ import re
 import time
 import uuid
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import boto3
@@ -80,7 +80,7 @@ def analyze_payload(job_id: str, title: str, payload: str, work_ms: int = 0) -> 
         "sha256_checksum": checksum,
         "summary": f"{word_count} words, sentiment={sentiment} (+{pos_hits}/-{neg_hits}), keywords: {', '.join(keywords) or 'none'}",
         "processing_ms": elapsed_ms,
-        "analyzed_at": datetime.now(timezone.utc).isoformat(),
+        "analyzed_at": datetime.now(UTC).isoformat(),
         "worker": "aws-lambda",
     }
 
@@ -140,8 +140,8 @@ def _update_rds(job_id: str, title: str, payload: str, job_type: str, s3_key: st
                 report["sha256_checksum"],
                 report["processing_ms"],
                 f"lambda:{os.getenv('AWS_LAMBDA_FUNCTION_NAME', 'cloudpulse-worker')}",
-                datetime.now(timezone.utc),
-                datetime.now(timezone.utc),
+                datetime.now(UTC),
+                datetime.now(UTC),
             ),
         )
         conn.commit()
@@ -163,7 +163,7 @@ def _emit_metric(name: str, value: float, unit: str = "Count") -> None:
                 }
             ],
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - metrics must never break the worker
         logger.warning("Failed to publish metric %s: %s", name, exc)
 
 
@@ -234,8 +234,8 @@ def _handle_sqs_event(event: dict[str, Any]) -> dict[str, Any]:
             _update_rds(job_id, title, payload, job_type, s3_key, report)
             _emit_metric("JobProcessingMs", report["processing_ms"], "Milliseconds")
             succeeded += 1
-        except Exception as exc:
-            logger.exception("Error processing SQS message %s: %s", msg_id, exc)
+        except Exception:
+            logger.exception("Error processing SQS message %s", msg_id)
             failures.append({"itemIdentifier": msg_id})
 
     if succeeded:

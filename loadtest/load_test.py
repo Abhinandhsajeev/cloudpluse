@@ -28,7 +28,7 @@ def percentile(values: list[float], pct: float) -> float:
     if not values:
         return 0.0
     s = sorted(values)
-    k = int(round((pct / 100.0) * (len(s) - 1)))
+    k = round((pct / 100.0) * (len(s) - 1))
     return round(s[k], 2)
 
 
@@ -61,11 +61,11 @@ async def run_phase(
                         host = resp.json().get("instance_host")
                         if host:
                             hosts[host] += 1
-                    except Exception:
-                        pass
+                    except (ValueError, AttributeError):
+                        continue
                 else:
                     errors += 1
-            except Exception:
+            except httpx.HTTPError:
                 errors += 1
 
     await asyncio.gather(*(worker() for _ in range(concurrency)))

@@ -16,25 +16,25 @@ resource "aws_db_subnet_group" "rds" {
 }
 
 resource "aws_db_instance" "postgres" {
-  identifier              = "${var.project_name}-${var.environment}-pg"
-  engine                  = "postgres"
-  engine_version          = "16"
-  instance_class          = var.db_instance_class
-  allocated_storage       = 20
-  max_allocated_storage   = 50
-  storage_type            = "gp3"
-  storage_encrypted       = true
-  kms_key_id              = aws_kms_key.cloudpulse.arn
+  identifier            = "${var.project_name}-${var.environment}-pg"
+  engine                = "postgres"
+  engine_version        = "16"
+  instance_class        = var.db_instance_class
+  allocated_storage     = 20
+  max_allocated_storage = 50
+  storage_type          = "gp3"
+  storage_encrypted     = true
+  kms_key_id            = aws_kms_key.cloudpulse.arn
 
-  db_name                 = "cloudpulse"
-  username                = "cp_admin"
-  password                = random_password.db_password.result
-  port                    = 5432
+  db_name  = "cloudpulse"
+  username = "cp_admin"
+  password = random_password.db_password.result
+  port     = 5432
 
-  db_subnet_group_name    = aws_db_subnet_group.rds.name
-  vpc_security_group_ids  = [aws_security_group.rds.id]
-  publicly_accessible     = false
-  multi_az                = var.db_multi_az
+  db_subnet_group_name   = aws_db_subnet_group.rds.name
+  vpc_security_group_ids = [aws_security_group.rds.id]
+  publicly_accessible    = false
+  multi_az               = var.db_multi_az
 
   # Explicit automated backup scheduling & protection (Group B)
   backup_retention_period = var.db_backup_retention_days
@@ -43,8 +43,8 @@ resource "aws_db_instance" "postgres" {
   copy_tags_to_snapshot   = true
 
   # Demo teardown friendly (set skip_final_snapshot=false and deletion_protection=true in prod!)
-  skip_final_snapshot     = true
-  deletion_protection     = false
+  skip_final_snapshot = true
+  deletion_protection = false
 
   enabled_cloudwatch_logs_exports = ["postgresql"]
 

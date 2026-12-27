@@ -10,7 +10,7 @@ WORKER_DIR = str(Path(__file__).resolve().parent.parent / "lambda_worker")
 if WORKER_DIR not in sys.path:
     sys.path.insert(0, WORKER_DIR)
 
-import handler  # noqa: E402
+import handler
 
 
 def test_analyze_payload_positive():

@@ -9,7 +9,7 @@ import hashlib
 import re
 import time
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 POSITIVE_WORDS = {
     "good", "great", "excellent", "fast", "reliable", "secure", "scalable",
@@ -81,5 +81,5 @@ def analyze_payload(job_id: str, title: str, payload: str, work_ms: int = 0) -> 
         "sha256_checksum": checksum,
         "summary": summary,
         "processing_ms": elapsed_ms,
-        "analyzed_at": datetime.now(timezone.utc).isoformat(),
+        "analyzed_at": datetime.now(UTC).isoformat(),
     }

@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Local app data
+cloudpulse_local.db
+app/reports/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.lock.hcl
+*.tfplan
+
+# Secrets
+.env
+*.env
+terraform/terraform.tfvars
+
+# OS
+.DS_Store

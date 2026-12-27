@@ -1,0 +1,499 @@
+From 3554d313e8a08f7b1f5c3ce9a238d854f91a024c Mon Sep 17 00:00:00 2001
+From: CloudPulse Fix <fix@example.com>
+Date: Sun, 27 Dec 2026 22:43:22 +0000
+Subject: [PATCH] Fix CI: resolve ruff lint errors and terraform fmt issues
+
+- Run terraform fmt on monitoring.tf and rds.tf (CI job 2 exited 3)
+- Fix 41 ruff findings: unused imports, Optional -> X | None,
+  timezone.utc -> datetime.UTC, import sorting, stale noqa
+- Document intentional broad excepts and FastAPI Depends() B008 ignore
+- Add .gitignore and pyproject.toml ruff config
+---
+ .gitignore               | 25 +++++++++++++++++++++++++
+ app/aws_clients.py       | 14 +++++++-------
+ app/db.py                | 24 +++++++++++-------------
+ app/main.py              | 30 +++++++++++++++++-------------
+ app/processor.py         |  4 ++--
+ lambda_worker/handler.py | 14 +++++++-------
+ loadtest/load_test.py    |  8 ++++----
+ pyproject.toml           |  4 ++++
+ terraform/monitoring.tf  | 34 +++++++++++++++++-----------------
+ terraform/rds.tf         | 38 +++++++++++++++++++-------------------
+ tests/test_app.py        |  4 ++--
+ tests/test_lambda.py     |  2 +-
+ 12 files changed, 116 insertions(+), 85 deletions(-)
+ create mode 100644 .gitignore
+ create mode 100644 pyproject.toml
+
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..e7a85ba
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,25 @@
++# Python
++__pycache__/
++*.py[cod]
++.pytest_cache/
++.ruff_cache/
++*.egg-info/
++
++# Local app data
++cloudpulse_local.db
++app/reports/
++
++# Terraform
++.terraform/
++*.tfstate
++*.tfstate.*
++.terraform.lock.hcl
++*.tfplan
++
++# Secrets
++.env
++*.env
++terraform/terraform.tfvars
++
++# OS
++.DS_Store
+diff --git a/app/aws_clients.py b/app/aws_clients.py
+index 028889f..3656f92 100644
+--- a/app/aws_clients.py
++++ b/app/aws_clients.py
+@@ -2,14 +2,15 @@
+ from __future__ import annotations
+ 
+ import json
+-import os
++import logging
+ from pathlib import Path
+-from typing import Optional
+ 
+ from config import get_settings
+ 
++logger = logging.getLogger(__name__)
+ 
+-def enqueue_job(message: dict) -> Optional[str]:
++
++def enqueue_job(message: dict) -> str | None:
+     settings = get_settings()
+     if settings.local_mode or not settings.sqs_queue_url:
+         return None
+@@ -53,7 +54,7 @@ def save_report_local(s3_key: str, report: dict) -> str:
+     return str(target)
+ 
+ 
+-def get_report(s3_key: str) -> Optional[dict]:
++def get_report(s3_key: str) -> dict | None:
+     settings = get_settings()
+     if settings.local_mode or not settings.s3_bucket_name:
+         target = Path(settings.local_reports_dir) / s3_key
+@@ -92,6 +93,5 @@ def publish_metric(metric_name: str, value: float, unit: str = "Count") -> None:
+                 }
+             ],
+         )
+-    except Exception:
+-        # Metrics emission should never break user-facing requests
+-        pass
++    except Exception as exc:  # noqa: BLE001 - metrics must never break requests
++        logger.warning("Failed to publish metric %s: %s", metric_name, exc)
+diff --git a/app/db.py b/app/db.py
+index 78ff070..41f6b0b 100644
+--- a/app/db.py
++++ b/app/db.py
+@@ -1,14 +1,12 @@
+ """Database models & session management (RDS PostgreSQL in AWS, SQLite locally)."""
+ from __future__ import annotations
+ 
+-from datetime import datetime, timezone
+-from typing import Optional
++from datetime import UTC, datetime
+ 
++from config import get_settings
+ from sqlalchemy import DateTime, Float, Integer, String, Text, create_engine
+ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+ 
+-from config import get_settings
+-
+ 
+ class Base(DeclarativeBase):
+     pass
+@@ -22,17 +20,17 @@ class Job(Base):
+     job_type: Mapped[str] = mapped_column(String(50), default="document_analysis")
+     payload: Mapped[str] = mapped_column(Text, nullable=False)
+     status: Mapped[str] = mapped_column(String(20), default="QUEUED", index=True)
+-    s3_key: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+-    summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+-    sentiment: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+-    word_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+-    checksum: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+-    processing_ms: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+-    processed_by: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
++    s3_key: Mapped[str | None] = mapped_column(String(300), nullable=True)
++    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
++    sentiment: Mapped[str | None] = mapped_column(String(20), nullable=True)
++    word_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
++    checksum: Mapped[str | None] = mapped_column(String(64), nullable=True)
++    processing_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
++    processed_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
+     created_at: Mapped[datetime] = mapped_column(
+-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
++        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+     )
+-    completed_at: Mapped[Optional[datetime]] = mapped_column(
++    completed_at: Mapped[datetime | None] = mapped_column(
+         DateTime(timezone=True), nullable=True
+     )
+ 
+diff --git a/app/main.py b/app/main.py
+index b115045..685ff11 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -13,23 +13,27 @@ import threading
+ import time
+ import uuid
+ from contextlib import asynccontextmanager
+-from datetime import datetime, timezone
++from datetime import UTC, datetime
+ from pathlib import Path
+-from typing import Optional
+ 
++from aws_clients import (
++    enqueue_job,
++    get_queue_depth,
++    get_report,
++    publish_metric,
++    save_report_local,
++)
++from config import get_settings
++from db import Job, get_db, get_session_factory, init_db
+ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query
+ from fastapi.responses import HTMLResponse
++from processor import analyze_payload
+ from pydantic import BaseModel, Field
+ from sqlalchemy import func, select
+ from sqlalchemy.orm import Session
+ 
+-from aws_clients import enqueue_job, get_queue_depth, get_report, publish_metric, save_report_local
+-from config import get_settings
+-from db import Job, get_db, get_session_factory, init_db
+-from processor import analyze_payload
+-
+ HOSTNAME = socket.gethostname()
+-APP_START = datetime.now(timezone.utc)
++APP_START = datetime.now(UTC)
+ INDEX_PATH = Path(__file__).parent / "templates" / "index.html"
+ 
+ 
+@@ -106,9 +110,9 @@ def _process_job_locally(job_id: str, title: str, payload: str, work_ms: int) ->
+         job.checksum = report["sha256_checksum"]
+         job.processing_ms = report["processing_ms"]
+         job.processed_by = f"local-worker@{HOSTNAME}"
+-        job.completed_at = datetime.now(timezone.utc)
++        job.completed_at = datetime.now(UTC)
+         db.commit()
+-    except Exception:
++    except Exception:  # noqa: BLE001 - any processing error marks the job FAILED
+         db.rollback()
+         job = db.get(Job, job_id)
+         if job:
+@@ -131,7 +135,7 @@ def health(db: Session = Depends(get_db)):
+     db_ok = True
+     try:
+         db.execute(select(1))
+-    except Exception:
++    except Exception:  # noqa: BLE001 - any DB error means unhealthy
+         db_ok = False
+ 
+     if not db_ok:
+@@ -143,7 +147,7 @@ def health(db: Session = Depends(get_db)):
+         "environment": settings.environment,
+         "mode": "local" if settings.local_mode else "aws",
+         "instance_host": HOSTNAME,
+-        "uptime_seconds": round((datetime.now(timezone.utc) - APP_START).total_seconds(), 1),
++        "uptime_seconds": round((datetime.now(UTC) - APP_START).total_seconds(), 1),
+         "database": "ok",
+     }
+ 
+@@ -179,7 +183,7 @@ def metrics(db: Session = Depends(get_db)):
+ 
+ @app.get("/api/jobs")
+ def list_jobs(
+-    status: Optional[str] = Query(default=None),
++    status: str | None = Query(default=None),
+     limit: int = Query(default=50, ge=1, le=200),
+     db: Session = Depends(get_db),
+ ):
+diff --git a/app/processor.py b/app/processor.py
+index fc278e7..7d4fddb 100644
+--- a/app/processor.py
++++ b/app/processor.py
+@@ -9,7 +9,7 @@ import hashlib
+ import re
+ import time
+ from collections import Counter
+-from datetime import datetime, timezone
++from datetime import UTC, datetime
+ 
+ POSITIVE_WORDS = {
+     "good", "great", "excellent", "fast", "reliable", "secure", "scalable",
+@@ -81,5 +81,5 @@ def analyze_payload(job_id: str, title: str, payload: str, work_ms: int = 0) ->
+         "sha256_checksum": checksum,
+         "summary": summary,
+         "processing_ms": elapsed_ms,
+-        "analyzed_at": datetime.now(timezone.utc).isoformat(),
++        "analyzed_at": datetime.now(UTC).isoformat(),
+     }
+diff --git a/lambda_worker/handler.py b/lambda_worker/handler.py
+index 6e43c0d..b907512 100644
+--- a/lambda_worker/handler.py
++++ b/lambda_worker/handler.py
+@@ -17,7 +17,7 @@ import re
+ import time
+ import uuid
+ from collections import Counter
+-from datetime import datetime, timezone
++from datetime import UTC, datetime
+ from typing import Any
+ 
+ import boto3
+@@ -80,7 +80,7 @@ def analyze_payload(job_id: str, title: str, payload: str, work_ms: int = 0) ->
+         "sha256_checksum": checksum,
+         "summary": f"{word_count} words, sentiment={sentiment} (+{pos_hits}/-{neg_hits}), keywords: {', '.join(keywords) or 'none'}",
+         "processing_ms": elapsed_ms,
+-        "analyzed_at": datetime.now(timezone.utc).isoformat(),
++        "analyzed_at": datetime.now(UTC).isoformat(),
+         "worker": "aws-lambda",
+     }
+ 
+@@ -140,8 +140,8 @@ def _update_rds(job_id: str, title: str, payload: str, job_type: str, s3_key: st
+                 report["sha256_checksum"],
+                 report["processing_ms"],
+                 f"lambda:{os.getenv('AWS_LAMBDA_FUNCTION_NAME', 'cloudpulse-worker')}",
+-                datetime.now(timezone.utc),
+-                datetime.now(timezone.utc),
++                datetime.now(UTC),
++                datetime.now(UTC),
+             ),
+         )
+         conn.commit()
+@@ -163,7 +163,7 @@ def _emit_metric(name: str, value: float, unit: str = "Count") -> None:
+                 }
+             ],
+         )
+-    except Exception as exc:
++    except Exception as exc:  # noqa: BLE001 - metrics must never break the worker
+         logger.warning("Failed to publish metric %s: %s", name, exc)
+ 
+ 
+@@ -234,8 +234,8 @@ def _handle_sqs_event(event: dict[str, Any]) -> dict[str, Any]:
+             _update_rds(job_id, title, payload, job_type, s3_key, report)
+             _emit_metric("JobProcessingMs", report["processing_ms"], "Milliseconds")
+             succeeded += 1
+-        except Exception as exc:
+-            logger.exception("Error processing SQS message %s: %s", msg_id, exc)
++        except Exception:
++            logger.exception("Error processing SQS message %s", msg_id)
+             failures.append({"itemIdentifier": msg_id})
+ 
+     if succeeded:
+diff --git a/loadtest/load_test.py b/loadtest/load_test.py
+index b065de6..02e78c8 100644
+--- a/loadtest/load_test.py
++++ b/loadtest/load_test.py
+@@ -28,7 +28,7 @@ def percentile(values: list[float], pct: float) -> float:
+     if not values:
+         return 0.0
+     s = sorted(values)
+-    k = int(round((pct / 100.0) * (len(s) - 1)))
++    k = round((pct / 100.0) * (len(s) - 1))
+     return round(s[k], 2)
+ 
+ 
+@@ -61,11 +61,11 @@ async def run_phase(
+                         host = resp.json().get("instance_host")
+                         if host:
+                             hosts[host] += 1
+-                    except Exception:
+-                        pass
++                    except (ValueError, AttributeError):
++                        continue
+                 else:
+                     errors += 1
+-            except Exception:
++            except httpx.HTTPError:
+                 errors += 1
+ 
+     await asyncio.gather(*(worker() for _ in range(concurrency)))
+diff --git a/pyproject.toml b/pyproject.toml
+new file mode 100644
+index 0000000..fb8ea9c
+--- /dev/null
++++ b/pyproject.toml
+@@ -0,0 +1,4 @@
++[tool.ruff.lint.per-file-ignores]
++# FastAPI's Depends() in parameter defaults is the documented dependency-injection
++# idiom, not a bug — B008 is a false positive for this file.
++"app/main.py" = ["B008"]
+diff --git a/terraform/monitoring.tf b/terraform/monitoring.tf
+index 90f435a..8c4ac0d 100644
+--- a/terraform/monitoring.tf
++++ b/terraform/monitoring.tf
+@@ -89,9 +89,9 @@ resource "aws_cloudwatch_dashboard" "main" {
+         width  = 12
+         height = 6
+         properties = {
+-          title   = "ALB Request Count & Target Response Time"
+-          region  = var.aws_region
+-          period  = 60
++          title  = "ALB Request Count & Target Response Time"
++          region = var.aws_region
++          period = 60
+           metrics = [
+             ["AWS/ApplicationELB", "RequestCount", "LoadBalancer", aws_lb.main.arn_suffix, { stat = "Sum" }],
+             ["AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", aws_lb.main.arn_suffix, { stat = "Average", yAxis = "right" }]
+@@ -105,10 +105,10 @@ resource "aws_cloudwatch_dashboard" "main" {
+         width  = 12
+         height = 6
+         properties = {
+-          title   = "SQS Queue Depth vs DLQ"
+-          region  = var.aws_region
+-          stat    = "Maximum"
+-          period  = 60
++          title  = "SQS Queue Depth vs DLQ"
++          region = var.aws_region
++          stat   = "Maximum"
++          period = 60
+           metrics = [
+             ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", aws_sqs_queue.jobs.name],
+             ["AWS/SQS", "ApproximateNumberOfMessagesNotVisible", "QueueName", aws_sqs_queue.jobs.name],
+@@ -123,9 +123,9 @@ resource "aws_cloudwatch_dashboard" "main" {
+         width  = 12
+         height = 6
+         properties = {
+-          title   = "Lambda Invocations, Errors & Concurrent Executions"
+-          region  = var.aws_region
+-          period  = 60
++          title  = "Lambda Invocations, Errors & Concurrent Executions"
++          region = var.aws_region
++          period = 60
+           metrics = [
+             ["AWS/Lambda", "Invocations", "FunctionName", aws_lambda_function.worker.function_name, { stat = "Sum" }],
+             ["AWS/Lambda", "Errors", "FunctionName", aws_lambda_function.worker.function_name, { stat = "Sum" }],
+@@ -140,9 +140,9 @@ resource "aws_cloudwatch_dashboard" "main" {
+         width  = 12
+         height = 6
+         properties = {
+-          title   = "RDS PostgreSQL CPU & Connections"
+-          region  = var.aws_region
+-          period  = 60
++          title  = "RDS PostgreSQL CPU & Connections"
++          region = var.aws_region
++          period = 60
+           metrics = [
+             ["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", aws_db_instance.postgres.id, { stat = "Average" }],
+             ["AWS/RDS", "DatabaseConnections", "DBInstanceIdentifier", aws_db_instance.postgres.id, { stat = "Maximum", yAxis = "right" }]
+@@ -156,10 +156,10 @@ resource "aws_cloudwatch_dashboard" "main" {
+         width  = 12
+         height = 6
+         properties = {
+-          title   = "CloudPulse Custom Business Metrics"
+-          region  = var.aws_region
+-          period  = 60
+-          stat    = "Sum"
++          title  = "CloudPulse Custom Business Metrics"
++          region = var.aws_region
++          period = 60
++          stat   = "Sum"
+           metrics = [
+             ["CloudPulse", "JobsSubmitted", "Environment", var.environment],
+             ["CloudPulse", "JobsProcessed", "Environment", var.environment]
+diff --git a/terraform/rds.tf b/terraform/rds.tf
+index e6d2449..37bb9bf 100644
+--- a/terraform/rds.tf
++++ b/terraform/rds.tf
+@@ -16,25 +16,25 @@ resource "aws_db_subnet_group" "rds" {
+ }
+ 
+ resource "aws_db_instance" "postgres" {
+-  identifier              = "${var.project_name}-${var.environment}-pg"
+-  engine                  = "postgres"
+-  engine_version          = "16"
+-  instance_class          = var.db_instance_class
+-  allocated_storage       = 20
+-  max_allocated_storage   = 50
+-  storage_type            = "gp3"
+-  storage_encrypted       = true
+-  kms_key_id              = aws_kms_key.cloudpulse.arn
++  identifier            = "${var.project_name}-${var.environment}-pg"
++  engine                = "postgres"
++  engine_version        = "16"
++  instance_class        = var.db_instance_class
++  allocated_storage     = 20
++  max_allocated_storage = 50
++  storage_type          = "gp3"
++  storage_encrypted     = true
++  kms_key_id            = aws_kms_key.cloudpulse.arn
+ 
+-  db_name                 = "cloudpulse"
+-  username                = "cp_admin"
+-  password                = random_password.db_password.result
+-  port                    = 5432
++  db_name  = "cloudpulse"
++  username = "cp_admin"
++  password = random_password.db_password.result
++  port     = 5432
+ 
+-  db_subnet_group_name    = aws_db_subnet_group.rds.name
+-  vpc_security_group_ids  = [aws_security_group.rds.id]
+-  publicly_accessible     = false
+-  multi_az                = var.db_multi_az
++  db_subnet_group_name   = aws_db_subnet_group.rds.name
++  vpc_security_group_ids = [aws_security_group.rds.id]
++  publicly_accessible    = false
++  multi_az               = var.db_multi_az
+ 
+   # Explicit automated backup scheduling & protection (Group B)
+   backup_retention_period = var.db_backup_retention_days
+@@ -43,8 +43,8 @@ resource "aws_db_instance" "postgres" {
+   copy_tags_to_snapshot   = true
+ 
+   # Demo teardown friendly (set skip_final_snapshot=false and deletion_protection=true in prod!)
+-  skip_final_snapshot     = true
+-  deletion_protection     = false
++  skip_final_snapshot = true
++  deletion_protection = false
+ 
+   enabled_cloudwatch_logs_exports = ["postgresql"]
+ 
+diff --git a/tests/test_app.py b/tests/test_app.py
+index f4b924c..2ed4c39 100644
+--- a/tests/test_app.py
++++ b/tests/test_app.py
+@@ -16,8 +16,8 @@ APP_DIR = str(Path(__file__).resolve().parent.parent / "app")
+ if APP_DIR not in sys.path:
+     sys.path.insert(0, APP_DIR)
+ 
+-from fastapi.testclient import TestClient  # noqa: E402
+-from main import app  # noqa: E402
++from fastapi.testclient import TestClient
++from main import app
+ 
+ 
+ def test_health_endpoint():
+diff --git a/tests/test_lambda.py b/tests/test_lambda.py
+index 728186d..1401e00 100644
+--- a/tests/test_lambda.py
++++ b/tests/test_lambda.py
+@@ -10,7 +10,7 @@ WORKER_DIR = str(Path(__file__).resolve().parent.parent / "lambda_worker")
+ if WORKER_DIR not in sys.path:
+     sys.path.insert(0, WORKER_DIR)
+ 
+-import handler  # noqa: E402
++import handler
+ 
+ 
+ def test_analyze_payload_positive():
+-- 
+2.47.3
+
